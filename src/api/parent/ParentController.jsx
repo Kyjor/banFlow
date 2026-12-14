@@ -1,5 +1,5 @@
 import { tauriInvoke, tauriSendSync, tauriSend, tauriOn } from '../../utils/tauri';
-import { getTrelloAuth, syncCardListAfterMove } from '../../services/TrelloSyncService';
+import { getTrelloAuth, syncCardListAfterMove, syncCardOrderAfterReorder, syncListOrderAfterReorder } from '../../services/TrelloSyncService';
 
 /**
  * @class ParentController
@@ -92,22 +92,32 @@ const ParentController = {
     await tauriInvoke('api:deleteParent', { projectName, parentId });
   },
 
-  async updateParentProperty(propertyToUpdate, parentId, newValue) {
+  async updateParentProperty(propertyToUpdate, parentId, newValue, movedNodeId) {
     const projectName = localStorage.getItem('currentProject') || '';
-    return await tauriInvoke('api:updateParentProperty', {
+    const updated = await tauriInvoke('api:updateParentProperty', {
       projectName,
       propertyToUpdate,
       parentId,
       newValue,
     });
+
+    if (propertyToUpdate === 'nodeIds' && movedNodeId && getTrelloAuth()) {
+      await syncCardOrderAfterReorder(parentId, newValue, movedNodeId);
+    }
+
+    return updated;
   },
 
-  async updateParentOrder(parentOrder) {
+  async updateParentOrder(parentOrder, movedParentId) {
     const projectName = localStorage.getItem('currentProject') || '';
     if (!projectName) {
       throw new Error('No project name found. Please open a project first.');
     }
     await tauriInvoke('api:updateParentOrder', { projectName, parentOrder });
+
+    if (movedParentId && getTrelloAuth()) {
+      await syncListOrderAfterReorder(parentOrder, movedParentId);
+    }
   },
 
   async updateNodesInParents(updatedOriginParent, updatedDestinationParent, nodeId) {

@@ -3,6 +3,7 @@ import AppRoutes from './routes/Root';
 import TimerRoot from './routes/TimerRoot';
 import pluginHost from './plugins/host/PluginHost';
 import PluginChrome from './plugins/host/ui/PluginChrome';
+import TrelloSyncFailureHost from './components/TrelloSyncFeedback/TrelloSyncFailureHost';
 
 const App = AppRoutes;
 const Timer = TimerRoot;
@@ -65,6 +66,7 @@ const ViewManager = () => {
   return (
     <>
       {view}
+      <TrelloSyncFailureHost />
       <PluginChrome />
     </>
   );

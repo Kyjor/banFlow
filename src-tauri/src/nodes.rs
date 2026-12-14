@@ -103,6 +103,7 @@ pub async fn api_create_node(
     iteration_id: Option<String>,
     trello_data: Option<serde_json::Value>,
     _trello_auth: Option<serde_json::Value>,
+    after_node_id: Option<String>,
     app_handle: AppHandle,
 ) -> Result<serde_json::Value, String> {
     
@@ -146,7 +147,18 @@ pub async fn api_create_node(
     let mut parent_found = false;
     for parent in parents.iter_mut() {
         if parent.id == parent_id {
-            parent.node_ids.push(new_node.id.clone());
+            let insert_at = after_node_id.as_ref().and_then(|after_id| {
+                parent
+                    .node_ids
+                    .iter()
+                    .position(|id| id == after_id)
+                    .map(|index| index + 1)
+            });
+            if let Some(index) = insert_at {
+                parent.node_ids.insert(index, new_node.id.clone());
+            } else {
+                parent.node_ids.push(new_node.id.clone());
+            }
             parent_found = true;
             break;
         }

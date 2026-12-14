@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::database::{
@@ -171,6 +172,61 @@ fn parse_banflow_description(description: &str) -> (String, Option<i64>) {
     (clean, time_spent)
 }
 
+fn value_pos(value: &Value) -> Option<f64> {
+    let pos = value.get("pos")?;
+    let parsed = if let Some(number) = pos.as_f64() {
+        Some(number)
+    } else {
+        pos.as_str().and_then(|text| text.parse::<f64>().ok())
+    };
+    parsed.filter(|number| number.is_finite())
+}
+
+fn order_entry_parent_id(item: &Value) -> Option<String> {
+    item.get("parentId")
+        .or_else(|| item.get("parent_id"))
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .or_else(|| item.as_str().map(str::to_string))
+}
+
+/// Keep unranked entries where they are. Ranked entries are rewritten into those
+/// same slots, sorted by rank (then original index).
+fn reorder_parent_order(parent_order: &mut [Value], rank_of_parent: &HashMap<String, f64>) {
+    let mut slots = Vec::new();
+    let mut ranked = Vec::new();
+    for (index, item) in parent_order.iter().enumerate() {
+        let Some(parent_id) = order_entry_parent_id(item) else {
+            continue;
+        };
+        let Some(rank) = rank_of_parent.get(&parent_id).copied() else {
+            continue;
+        };
+        slots.push(index);
+        ranked.push((rank, index, parent_id));
+    }
+    ranked.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+    for (slot, (_, _, parent_id)) in slots.into_iter().zip(ranked) {
+        parent_order[slot] = serde_json::json!({ "parentId": parent_id });
+    }
+}
+
+fn reorder_node_ids(node_ids: &mut [String], rank_of_node: &HashMap<String, f64>) {
+    let mut slots = Vec::new();
+    let mut ranked = Vec::new();
+    for (index, node_id) in node_ids.iter().enumerate() {
+        let Some(rank) = rank_of_node.get(node_id).copied() else {
+            continue;
+        };
+        slots.push(index);
+        ranked.push((rank, index, node_id.clone()));
+    }
+    ranked.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+    for (slot, (_, _, node_id)) in slots.into_iter().zip(ranked) {
+        node_ids[slot] = node_id;
+    }
+}
+
 fn find_parent_by_trello_list_id<'a>(
     parents: &'a [Parent],
     list_id: &str,
@@ -269,7 +325,11 @@ pub async fn api_sync_trello_board(
             .unwrap_or("Untitled list")
             .to_string();
 
-        if find_parent_by_trello_list_id(&parents, &list_id).is_some() {
+        if let Some(parent) = parents
+            .iter_mut()
+            .find(|parent| parent_trello_id(parent).as_deref() == Some(list_id.as_str()))
+        {
+            parent.trello = Some(list.clone());
             continue;
         }
 
@@ -371,6 +431,53 @@ pub async fn api_sync_trello_board(
         }
     }
 
+    let mut list_pos = HashMap::new();
+    for list in &lists {
+        if let (Some(list_id), Some(pos)) = (trello_id(list), value_pos(list)) {
+            list_pos.insert(list_id, pos);
+        }
+    }
+    let mut parent_rank = HashMap::new();
+    for parent in &parents {
+        if let Some(list_id) = parent_trello_id(parent) {
+            if let Some(pos) = list_pos.get(&list_id) {
+                parent_rank.insert(parent.id.clone(), *pos);
+            }
+        }
+    }
+    reorder_parent_order(&mut parent_order_data, &parent_rank);
+
+    let mut card_place: HashMap<String, (String, f64)> = HashMap::new();
+    for card in &cards {
+        if let (Some(card_id), Some(pos)) = (trello_id(card), value_pos(card)) {
+            if let Some(list_id) = card.get("idList").and_then(|value| value.as_str()) {
+                card_place.insert(card_id, (list_id.to_string(), pos));
+            }
+        }
+    }
+    let node_list_by_id: HashMap<String, Option<String>> = nodes
+        .iter()
+        .map(|node| (node.id.clone(), node_trello_id(node)))
+        .collect();
+    for parent in &mut parents {
+        let Some(list_id) = parent_trello_id(parent) else {
+            continue;
+        };
+        let current_ids = parent.node_ids.clone();
+        let mut rank_of_node = HashMap::new();
+        for node_id in &current_ids {
+            let Some(card_id) = node_list_by_id.get(node_id).and_then(|id| id.clone()) else {
+                continue;
+            };
+            if let Some((card_list, pos)) = card_place.get(&card_id) {
+                if card_list == &list_id {
+                    rank_of_node.insert(node_id.clone(), *pos);
+                }
+            }
+        }
+        reorder_node_ids(&mut parent.node_ids, &rank_of_node);
+    }
+
     let nodes_json: Vec<Value> = nodes
         .iter()
         .map(|n| serde_json::to_value(n).unwrap())
@@ -414,4 +521,44 @@ pub async fn api_sync_trello_board(
     }
 
     Ok(state_payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reorder_node_ids, reorder_parent_order};
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    #[test]
+    fn column_order_follows_trello_and_keeps_local_columns() {
+        let mut order = vec![
+            json!({ "parentId": "local" }),
+            json!({ "parentId": "list-b" }),
+            json!({ "parentId": "list-a" }),
+            json!({ "parentId": "local-2" }),
+        ];
+        let mut ranks = HashMap::new();
+        ranks.insert("list-a".to_string(), 10.0);
+        ranks.insert("list-b".to_string(), 20.0);
+        reorder_parent_order(&mut order, &ranks);
+        let ids: Vec<String> = order
+            .iter()
+            .map(|item| item["parentId"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids, vec!["local", "list-a", "list-b", "local-2"]);
+    }
+
+    #[test]
+    fn card_order_follows_pos_inside_linked_slots() {
+        let mut ids = vec![
+            "local".to_string(),
+            "card-b".to_string(),
+            "card-a".to_string(),
+        ];
+        let mut ranks = HashMap::new();
+        ranks.insert("card-a".to_string(), 1.0);
+        ranks.insert("card-b".to_string(), 2.0);
+        reorder_node_ids(&mut ids, &ranks);
+        assert_eq!(ids, vec!["local", "card-a", "card-b"]);
+    }
 }

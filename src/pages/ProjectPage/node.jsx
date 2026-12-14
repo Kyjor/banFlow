@@ -28,18 +28,20 @@ ItemRender.propTypes = {
 };
 
 function Node(props) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [isFirstEdit, setIsFirstEdit] = useState(false);
-  const [tagColors, setTagColors] = useState({});
   const {
     deleteNode,
     index,
     isTimerRunning,
-    mustFocusNodeTitle,
+    focusNodeId,
     node,
     showModal,
     updateNodeTitle,
   } = props;
+  const [isEditing, setIsEditing] = useState(false);
+  const [isFirstEdit, setIsFirstEdit] = useState(
+    () => Boolean(focusNodeId) && focusNodeId === node.id,
+  );
+  const [tagColors, setTagColors] = useState({});
 
   const handleOpen = (NodeTitle) => {
     showModal(NodeTitle);
@@ -49,16 +51,8 @@ function Node(props) {
   };
 
   useEffect(() => {
-    if (mustFocusNodeTitle) {
-      setIsFirstEdit(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!mustFocusNodeTitle && isFirstEdit) {
-      setIsFirstEdit(false);
-    }
-  }, [mustFocusNodeTitle]);
+    setIsFirstEdit(Boolean(focusNodeId) && focusNodeId === node.id);
+  }, [focusNodeId, node.id]);
 
   const isDragDisabled = node.isLocked;
 
@@ -207,20 +201,33 @@ function Node(props) {
                       }}
                     />
                   )}
-                  <span style={{ flex: 1 }}>
+                  <span
+                    style={{ flex: 1 }}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
                     {isEditing || isFirstEdit ? (
                       <EditableTextArea
                         editing={isEditing || isFirstEdit}
+                        selectAllOnFocus={isFirstEdit}
                         defaultValue={node.title}
                         maxLength={100}
-                        autoSize={{ minRows: 3 }}
+                        autoSize={{ minRows: 1, maxRows: 6 }}
                         style={{
                           marginBottom: '10px',
                         }}
                         placeholder="Add node title here..."
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onCtrlEnter={(value) => {
+                          setIsEditing(false);
+                          setIsFirstEdit(false);
+                          updateNodeTitle(value, node.id, { createBelow: true });
+                        }}
                         updateText={(value) => {
                           setIsEditing(false);
-                          updateNodeTitle(value, node.id, false);
+                          setIsFirstEdit(false);
+                          updateNodeTitle(value, node.id);
                         }}
                       />
                     ) : (
@@ -254,7 +261,7 @@ Node.propTypes = {
   deleteNode: PropTypes.func.isRequired,
   index: PropTypes.number.isRequired,
   isTimerRunning: PropTypes.bool.isRequired,
-  mustFocusNodeTitle: PropTypes.bool.isRequired,
+  focusNodeId: PropTypes.string,
   // eslint-disable-next-line react/forbid-prop-types
   node: PropTypes.object.isRequired,
   saveTime: PropTypes.func.isRequired,

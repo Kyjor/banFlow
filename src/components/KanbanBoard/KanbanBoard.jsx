@@ -132,7 +132,7 @@ class KanbanBoard extends Component {
     newParentOrder.splice(source.index, 1);
     newParentOrder.splice(destination.index, 0, draggableId);
     updateParents(() => {
-      parentController.updateParentOrder(newParentOrder);
+      parentController.updateParentOrder(newParentOrder, draggableId);
     });
   };
 
@@ -160,6 +160,7 @@ class KanbanBoard extends Component {
         'nodeIds',
         newParent.id,
         newParent.nodeIds,
+        draggableId,
       );
     });
   };
@@ -171,7 +172,7 @@ class KanbanBoard extends Component {
       deleteParent,
       handleAddParent,
       isTimerRunning,
-      mustFocusNodeTitle,
+      focusNodeId,
       mustFocusParentTitle,
       nodes,
       parentOrder,
@@ -226,7 +227,7 @@ class KanbanBoard extends Component {
                         index={index}
                         isTimerRunning={isTimerRunning || false}
                         key={parent.id}
-                        mustFocusNodeTitle={mustFocusNodeTitle}
+                        focusNodeId={focusNodeId}
                         mustFocusParentTitle={mustFocusParentTitle}
                         nodeMap={nodes}
                         parent={parent}
@@ -274,7 +275,7 @@ KanbanBoard.propTypes = {
   deleteParent: PropTypes.func.isRequired,
   handleAddParent: PropTypes.func.isRequired,
   isTimerRunning: PropTypes.bool.isRequired,
-  mustFocusNodeTitle: PropTypes.bool.isRequired,
+  focusNodeId: PropTypes.string,
   mustFocusParentTitle: PropTypes.bool.isRequired,
   // eslint-disable-next-line react/forbid-prop-types
   nodes: PropTypes.object.isRequired,

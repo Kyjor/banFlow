@@ -96,6 +96,7 @@ const NodeController = {
     parentId = ``,
     iterationId = ``,
     trelloData = null,
+    afterNodeId = null,
   ) {
     console.log('[NodeController] createNode called:', { nodeType, nodeTitle, parentId, iterationId });
     
@@ -133,6 +134,7 @@ const NodeController = {
       iterationId: iterationId || null,
       trelloData: trelloData || null,
       trelloAuth: trelloAuth || null,
+      afterNodeId: afterNodeId || null,
     });
 
     if (trelloData) {

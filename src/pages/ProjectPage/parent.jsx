@@ -111,7 +111,7 @@ function Parent({
   deleteParent,
   index,
   isTimerRunning,
-  mustFocusNodeTitle,
+  focusNodeId,
   mustFocusParentTitle,
   nodes,
   parent,
@@ -203,7 +203,7 @@ function Parent({
                   <ParentInnerList
                     deleteNode={deleteNode}
                     isTimerRunning={isTimerRunning}
-                    mustFocusNodeTitle={mustFocusNodeTitle}
+                    focusNodeId={focusNodeId}
                     nodes={nodes}
                     saveTime={saveTime}
                     selectedIteration={selectedIteration}
@@ -239,7 +239,7 @@ Parent.propTypes = {
   deleteParent: PropTypes.func.isRequired,
   index: PropTypes.number.isRequired,
   isTimerRunning: PropTypes.bool.isRequired,
-  mustFocusNodeTitle: PropTypes.bool.isRequired,
+  focusNodeId: PropTypes.string,
   mustFocusParentTitle: PropTypes.bool.isRequired,
   // eslint-disable-next-line react/forbid-prop-types
   nodes: PropTypes.any.isRequired,

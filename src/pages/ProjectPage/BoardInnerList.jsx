@@ -4,7 +4,7 @@ import Parent from './parent';
 
 class BoardInnerList extends React.PureComponent {
   render() {
-    const { parent, nodeMap, index, mustFocusNodeTitle, mustFocusParentTitle } =
+    const { parent, nodeMap, index, focusNodeId, mustFocusParentTitle } =
       this.props;
 
     const nodes = parent.nodeIds.map((nodeId) => nodeMap[nodeId]);
@@ -28,7 +28,7 @@ class BoardInnerList extends React.PureComponent {
         deleteParent={deleteParent}
         index={index}
         isTimerRunning={isTimerRunning}
-        mustFocusNodeTitle={mustFocusNodeTitle}
+        focusNodeId={focusNodeId}
         mustFocusParentTitle={mustFocusParentTitle}
         nodes={nodes}
         parent={parent}
@@ -51,7 +51,7 @@ BoardInnerList.propTypes = {
   deleteParent: PropTypes.func.isRequired,
   index: PropTypes.number.isRequired,
   isTimerRunning: PropTypes.bool.isRequired,
-  mustFocusNodeTitle: PropTypes.bool.isRequired,
+  focusNodeId: PropTypes.string,
   mustFocusParentTitle: PropTypes.bool.isRequired,
   // eslint-disable-next-line react/forbid-prop-types
   nodeMap: PropTypes.object.isRequired,

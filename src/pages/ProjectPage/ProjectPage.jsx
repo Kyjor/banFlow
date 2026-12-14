@@ -31,6 +31,8 @@ import IterationController from '../../api/iterations/IterationController';
 import IterationModal from '../../components/IterationModal/IterationModal';
 import ParentModal from '../../components/ParentModal/ParentModal';
 import { applyProjectTheme, clearProjectTheme } from '../../utils/projectTheme';
+import { reportTrelloSyncFailure } from '../../services/trelloSyncFeedback';
+import { syncCardOrderAfterReorder } from '../../services/TrelloSyncService';
 
 const { RangePicker } = DatePicker;
 
@@ -187,7 +189,7 @@ class ProjectPage extends Component {
       isTimerRunning: false,
       iterations: {},
       selectedIteration: '',
-      mustFocusNodeTitle: false,
+      focusNodeId: null,
       mustFocusParentTitle: false,
       parentModalVisible: false,
       modalParentId: null,
@@ -222,7 +224,7 @@ class ProjectPage extends Component {
             ...prevState,
             ...updatedState,
             // Preserve local UI state flags
-            mustFocusNodeTitle: prevState.mustFocusNodeTitle,
+            focusNodeId: prevState.focusNodeId,
             mustFocusParentTitle: prevState.mustFocusParentTitle,
           };
           console.log('[ProjectPage] State after merge from event:', {
@@ -375,27 +377,63 @@ class ProjectPage extends Component {
     }
   };
 
-  createNewNode = async (parentId) => {
+  createNewNode = async (parentId, afterNodeId = null) => {
     const { selectedIteration } = this.state;
-    const newTitle = `New Node`;
-    console.log(
-      `Creating new node with title: ${newTitle}, in parent: ${parentId}, in iteration: ${selectedIteration}`,
-    );
-    const node = await NodeController.createNode(
-      'child',
-      newTitle,
-      parentId,
-      selectedIteration,
-    );
+    let node;
+    try {
+      node = await NodeController.createNode(
+        'child',
+        'New Node',
+        parentId,
+        selectedIteration,
+        null,
+        afterNodeId,
+      );
+    } catch (error) {
+      console.error('[ProjectPage] Error creating node:', error);
+      return null;
+    }
 
-    console.log('[ProjectPage] Node created via backend:', node);
-
-    // The backend will emit UpdateProjectPageState event with updated nodes and parents
-    // The event listener will automatically update the state, so we don't need to manually refresh
-    // Just update the mustFocusNodeTitle flag
-    this.setState({
-      mustFocusNodeTitle: true,
+    this.setState((prev) => {
+      const nodes = node?.id
+        ? { ...(prev.nodes || {}), [node.id]: { ...(prev.nodes?.[node.id] || {}), ...node } }
+        : prev.nodes;
+      const parents = { ...(prev.parents || {}) };
+      const parent = parents[parentId];
+      if (parent && node?.id) {
+        const nodeIds = Array.isArray(parent.nodeIds) ? [...parent.nodeIds] : [];
+        if (!nodeIds.includes(node.id)) {
+          const afterIndex = afterNodeId ? nodeIds.indexOf(afterNodeId) : -1;
+          if (afterIndex >= 0) {
+            nodeIds.splice(afterIndex + 1, 0, node.id);
+          } else {
+            nodeIds.push(node.id);
+          }
+        }
+        parents[parentId] = { ...parent, nodeIds };
+      }
+      return {
+        focusNodeId: node?.id || null,
+        nodes,
+        parents,
+      };
     });
+
+    if (afterNodeId && node?.id) {
+      ParentController.getParents()
+        .then((parents) => {
+          const nodeIds = parents?.[parentId]?.nodeIds;
+          if (nodeIds) {
+            return syncCardOrderAfterReorder(parentId, nodeIds, node.id);
+          }
+          return null;
+        })
+        .catch((error) => {
+          console.error('[ProjectPage] Error syncing new node order:', error);
+        });
+    }
+
+    return node;
   };
 
   createIteration = async (title) => {
@@ -451,7 +489,7 @@ class ProjectPage extends Component {
       ...this.state,
       iterations: await IterationController.getIterations(),
       selectedIteration: '',
-      mustFocusNodeTitle: false,
+      focusNodeId: null,
       mustFocusParentTitle: false,
     };
 
@@ -486,16 +524,31 @@ class ProjectPage extends Component {
     });
   };
 
-  updateNodeTitle = async (newTitle, nodeId) => {
-    await this.updateNodeProperty(`title`, nodeId, newTitle);
-    const newState = {
-      ...this.state,
-      nodes: await NodeController.getNodes(),
-      mustFocusNodeTitle: false,
-    };
-    await tauriInvoke('api:setProjectState', {
-      newState: newState,
-    });
+  updateNodeTitle = async (newTitle, nodeId, options = {}) => {
+    const createBelow = Boolean(options && options.createBelow);
+    const title = (newTitle || '').trim() || 'New Node';
+    if (!createBelow) {
+      this.setState({ focusNodeId: null });
+    }
+    let updated;
+    try {
+      updated = await NodeController.updateNodeProperty('title', nodeId, title);
+    } catch (error) {
+      console.error('[ProjectPage] Error updating node title:', error);
+      this.setState({ focusNodeId: null });
+      return;
+    }
+    if (!createBelow) return;
+
+    const parentId = updated?.parent || this.state.nodes?.[nodeId]?.parent;
+    if (!parentId) {
+      this.setState({ focusNodeId: null });
+      return;
+    }
+    const created = await this.createNewNode(parentId, nodeId);
+    if (!created?.id) {
+      this.setState({ focusNodeId: null });
+    }
   };
 
   // eslint-disable-next-line class-methods-use-this
@@ -847,7 +900,8 @@ class ProjectPage extends Component {
     return parentOrder || [];
   };
 
-  syncProject = async (trello) => {
+  syncProject = async (trello, options = {}) => {
+    const report = options.report !== false;
     try {
       message.loading({
         content: 'Loading Trello board...',
@@ -897,10 +951,25 @@ class ProjectPage extends Component {
       };
       this.setState(newState);
       await tauriInvoke('api:setProjectState', newState);
-      message.success({ content: 'Trello sync complete', key: 'trello-sync' });
+      if (report) {
+        message.success({ content: 'Trello sync complete', key: 'trello-sync' });
+      } else {
+        message.destroy('trello-sync');
+      }
     } catch (err) {
       console.error(err);
-      message.error({ content: 'Trello sync failed', key: 'trello-sync' });
+      message.destroy('trello-sync');
+      if (!report) throw err;
+      const boardName = trello?.name || 'the linked board';
+      reportTrelloSyncFailure({
+        action: 'board',
+        title: 'Trello sync failed',
+        summary: `Couldn't sync with ${boardName}.`,
+        successSummary: `Synced with ${boardName}.`,
+        detail: [{ label: 'Board', value: boardName }],
+        error: err,
+        retry: () => this.syncProject(trello, { report: false }),
+      });
     }
   };
 
@@ -912,7 +981,7 @@ class ProjectPage extends Component {
       lokiLoaded,
       modalNodeId,
       modalParentId,
-      mustFocusNodeTitle,
+      focusNodeId,
       mustFocusParentTitle,
       nodeModalVisible,
       parentModalVisible,
@@ -1427,7 +1496,7 @@ class ProjectPage extends Component {
           deleteParent={this.deleteParent}
           handleAddParent={() => this.createNewParent('New Parent')}
           isTimerRunning={isTimerRunning}
-          mustFocusNodeTitle={mustFocusNodeTitle}
+          focusNodeId={focusNodeId || undefined}
           mustFocusParentTitle={mustFocusParentTitle}
           nodes={nodes}
           parentOrder={parentOrder}

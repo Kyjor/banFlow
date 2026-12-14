@@ -9,21 +9,77 @@ class EditableTextArea extends React.Component {
     this.focus();
   }
 
-  focus = () => {
-    const { editing } = this.props;
-    if (editing) {
-      this.textInput.focus();
+  componentWillUnmount() {
+    this.clearPendingSelect();
+  }
+
+  getTextarea = () => this.textInput?.resizableTextArea?.textArea || null;
+
+  clearPendingSelect = () => {
+    if (this.selectFrame) {
+      cancelAnimationFrame(this.selectFrame);
+      this.selectFrame = null;
+    }
+    (this.selectTimers || []).forEach((timer) => clearTimeout(timer));
+    this.selectTimers = [];
+  };
+
+  selectText = (textarea, scroll) => {
+    if (!textarea?.isConnected || this.userEdited) return;
+    this.selecting = true;
+    textarea.focus();
+    const length = textarea.value?.length || 0;
+    textarea.setSelectionRange(0, length);
+    this.selecting = false;
+    if (scroll) {
+      textarea.scrollIntoView({ block: 'nearest' });
     }
   };
 
-  // eslint-disable-next-line class-methods-use-this
-  handleOnFocus = (event) => {
-    if (
-      event.target.value === `New Node` ||
-      event.target.value === `New Parent`
-    ) {
-      event.target.select();
+  scheduleSelectAll = (textarea, scrollFirst) => {
+    if (!textarea || this.userEdited) return;
+    this.clearPendingSelect();
+    this.selectText(textarea, scrollFirst);
+    this.selectFrame = requestAnimationFrame(() => this.selectText(textarea, false));
+    this.selectTimers = [
+      setTimeout(() => this.selectText(textarea, false), 0),
+      setTimeout(() => this.selectText(textarea, false), 40),
+      setTimeout(() => this.selectText(textarea, false), 120),
+    ];
+  };
+
+  focus = () => {
+    const { editing, selectAllOnFocus } = this.props;
+    if (!editing) return;
+    if (this.textInput?.focus) {
+      this.textInput.focus();
     }
+    const textarea = this.getTextarea()
+      || (document.activeElement?.tagName === 'TEXTAREA' ? document.activeElement : null);
+    if (!textarea) return;
+    if (selectAllOnFocus) {
+      this.scheduleSelectAll(textarea, true);
+      return;
+    }
+    textarea.focus();
+  };
+
+  handleOnFocus = (event) => {
+    if (this.selecting || this.userEdited) return;
+    const { selectAllOnFocus } = this.props;
+    const { value } = event.target;
+    if (
+      selectAllOnFocus
+      || value === 'New Node'
+      || value === 'New Parent'
+    ) {
+      this.scheduleSelectAll(event.target, false);
+    }
+  };
+
+  markUserEdited = () => {
+    this.userEdited = true;
+    this.clearPendingSelect();
   };
 
   render() {
@@ -32,6 +88,7 @@ class EditableTextArea extends React.Component {
       defaultValue,
       maxLength,
       onChange,
+      onCtrlEnter,
       onMouseDown,
       placeholder,
       style,
@@ -45,24 +102,45 @@ class EditableTextArea extends React.Component {
         }}
         // style={{border:"none"}}
         defaultValue={defaultValue}
-        onClick={(e) => {
-          e.preventDefault();
+        onClick={(event) => {
+          event.stopPropagation();
         }}
-        onBlur={(evt) => updateText(evt.currentTarget.value)}
-        // showCount={this.state.modalDescriptionSelected}
         onFocus={this.handleOnFocus}
         onChange={onChange}
-        onMouseDown={onMouseDown}
+        onMouseDown={(event) => {
+          this.markUserEdited();
+          if (onMouseDown) onMouseDown(event);
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && onCtrlEnter) {
+            event.preventDefault();
+            this.ignoreNextBlur = true;
+            onCtrlEnter(event.currentTarget.value);
+            return;
+          }
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            this.ignoreNextBlur = true;
+            updateText(event.currentTarget.value);
+            event.currentTarget.blur();
+            return;
+          }
+          if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+            this.markUserEdited();
+          }
+        }}
+        onBlur={(evt) => {
+          if (this.ignoreNextBlur) {
+            this.ignoreNextBlur = false;
+            return;
+          }
+          updateText(evt.currentTarget.value);
+        }}
         maxLength={maxLength}
         autoSize={autoSize}
         style={style}
         placeholder={placeholder}
-        onPressEnter={(evt) => {
-          // eslint-disable-next-line no-unused-expressions
-          evt.keyCode === 13 && !evt.shiftKey
-            ? (evt.currentTarget.blur(), updateText(evt.currentTarget.value))
-            : console.log(`newline`);
-        }}
       />
     );
   }
@@ -80,8 +158,10 @@ EditableTextArea.propTypes = {
   ]),
   defaultValue: PropTypes.string,
   editing: PropTypes.bool,
+  selectAllOnFocus: PropTypes.bool,
   maxLength: PropTypes.number,
   onChange: PropTypes.func,
+  onCtrlEnter: PropTypes.func,
   onMouseDown: PropTypes.func,
   placeholder: PropTypes.string,
   // eslint-disable-next-line react/forbid-prop-types
@@ -93,8 +173,10 @@ EditableTextArea.defaultProps = {
   autoSize: false,
   defaultValue: '',
   editing: false,
+  selectAllOnFocus: false,
   maxLength: undefined,
   onChange: undefined,
+  onCtrlEnter: undefined,
   onMouseDown: undefined,
   placeholder: '',
   style: {},
